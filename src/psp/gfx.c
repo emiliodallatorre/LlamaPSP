@@ -105,6 +105,8 @@ void gfx_init(void)
     memset((char *)vram(SHEET) + 240 * 128, 0xff, 16 * 128);
     for (int i = 0; i < 16; i++)
         palette[i] = 0x00ffffffu | (unsigned)i * 0x11000000u;
+    /* The glow's filter reads just past the edges of its pictures. */
+    memset(vram(HALF), 0, SHEET - HALF);
     sceKernelDcacheWritebackAll();
 
     sceDisplayWaitVblankStart();

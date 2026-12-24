@@ -345,6 +345,7 @@ static void talk(const char *question)
         if (pad_pressed(PSP_CTRL_RTRIGGER | PSP_CTRL_LTRIGGER)) {
             v = (v + (pad_pressed(PSP_CTRL_RTRIGGER) ? 1 : N_VIEWS - 1)) % N_VIEWS;
             built = -1; /* the text changes shape */
+            cursor = -1;
         }
         heat += pad_x() * dt * 0.8f;
         heat = heat < 0.0f ? 0.0f : heat > 1.5f ? 1.5f : heat;
@@ -363,21 +364,26 @@ static void talk(const char *question)
                 if (id >= LPSP_SPECIALS) {
                     mind_take(id);
                     cursor = -1;
+                    scroll = 0;
                 }
             } else if (pad_repeat(PSP_CTRL_RIGHT) && !mind_now.end) {
                 mind_take(mind_now.top[mind_now.pick].id);
                 cursor = -1;
+                scroll = 0;
             } else if (pad_repeat(PSP_CTRL_LEFT)) {
                 mind_undo();
                 cursor = -1;
+                scroll = 0;
             } else if (pad_pressed(PSP_CTRL_TRIANGLE)) {
                 cursor = -1;
+                scroll = 0;
                 mind_run();
             } else if (pad_pressed(PSP_CTRL_SQUARE) && mind_now.end != FULL) {
                 reply[0] = '\0';
                 if (sys_keyboard("Say something", reply, sizeof reply))
                     mind_ask(reply);
                 cursor = -1;
+                scroll = 0;
                 tick();
             }
         }
@@ -386,11 +392,13 @@ static void talk(const char *question)
 
         int count = mind_now.count;
         if (count != built) {
+            int before = p.lines, reshaped = built < 0;
             age = count == built + 1 ? 0.0f : 1.0f;
             built = count;
             page_build(&p, &model.tok, mind_now.ids, mind_now.kinds, count,
                        v == SIGNAL ? 58 : TEXT_COLS);
-            scroll = 0;
+            /* Whoever is reading further up stays there. */
+            scroll = reshaped || !scroll ? 0 : scroll + p.lines - before;
         }
         age += dt;
         int lines = v == SIGNAL ? 1 : TEXT_LINES;
@@ -427,18 +435,23 @@ static void talk(const char *question)
         gfx_rect(0, 17, SCREEN_W, 1, DARK);
         int x = gfx_text(SMALL, TEXT_X, 3, DIM, "LLAMAPSP // ");
         gfx_text(SMALL, x, 3, idle ? WHITE : GREEN, status(idle));
-        float speed = mind_now.write_us ? (float)mind_now.write_tokens * 1e6f /
-                                              (float)mind_now.write_us : 0.0f;
-        snprintf(line, sizeof line, "%.1f tokens/s   memory %d/%d", (double)speed, count,
-                 model.cfg.seq_len);
+        snprintf(line, sizeof line, "memory %d/%d", count, model.cfg.seq_len);
         gfx_right(SMALL, 472, 3, DIM, line);
+        if (mind_now.write_us) { /* not timed in the layer view, which is slower */
+            snprintf(line, sizeof line, "%.1f tokens/s", (double)((float)mind_now.write_tokens *
+                     1e6f / (float)mind_now.write_us));
+            gfx_right(SMALL, 364, 3, DIM, line);
+        }
 
         if (!idle)
             hints("\1 pause   L/R view   stick: heat, scroll   \2 leave");
         else if (mind_now.end == FULL)
             hints("\5 undo   L/R view   \2 leave");
         else if (mind_now.end == FINISHED && cursor < 0)
-            hints("\3 reply   \5 undo   \7 other endings   L/R view   \2 leave");
+            hints(v == WORDS ? "\3 reply   \5 undo   \7 other endings   L/R view   \2 leave"
+                             : "\3 reply   \5 undo   L/R view   \2 leave");
+        else if (v != WORDS)
+            hints("\1 say it   \5 undo   \6 step   \4 run   \3 reply   L/R view   \2 leave");
         else
             hints("\1 say it   \7 choose   \5 undo   \6 step   \4 run   \3 reply   \2 leave");
         gfx_end();

@@ -49,7 +49,8 @@ Words you forced on it are amber. Heat is how adventurous it is: at 0 it always
 says the likeliest word, and well above 1 it falls apart.
 
 SELECT in the menu measures the speed. The results, and the speed of every
-conversation, are added to `benchmark.txt` in the `LlamaPSP` folder.
+conversation, are added to `benchmark.txt` in the `LlamaPSP` folder. Words written
+in the layer by layer view don't count.
 
 The model is tiny, and wrong about most things. That is part of the fun, but
 don't believe it.

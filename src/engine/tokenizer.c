@@ -139,10 +139,17 @@ static int encode_word(const lpsp_tokenizer *t, const char *s, int len, int *out
 
 int lpsp_encode(const lpsp_tokenizer *t, const char *text, int *out, int max)
 {
-    int n = 0;
+    int word[256], n = 0;
     while (*text && n < max) {
         int len = word_len(text);
-        n += encode_word(t, text, len, out + n, max - n);
+        if (len > 256)
+            len = 256;
+        /* Merged before it is cut to size: a word starts out as one per byte. */
+        int count = encode_word(t, text, len, word, 256);
+        if (count > max - n)
+            count = max - n;
+        memcpy(out + n, word, (size_t)count * sizeof *out);
+        n += count;
         text += len;
     }
     return n;
