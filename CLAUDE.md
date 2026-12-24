@@ -32,6 +32,8 @@ Target hardware: a late PSP (64 MB RAM) with custom firmware.
 - `src/engine/`: portable C99 engine, no PSP dependencies. Every hot loop goes
   through `kernels.h`, so a platform can replace it.
 - `src/psp/`: the PSP app, VFPU kernels and the self-test CI runs in PPSSPP.
+  `mind.c` runs the model on its own thread and publishes what it is thinking;
+  `main.c` only draws that. Everything on screen is real model data: keep it so.
 - `src/host/`: command-line runner for development machines.
 - `tools/`: model download and conversion to the `.lpsp` format.
 - `tests/`: pytest suite that drives the engine through a shared library.

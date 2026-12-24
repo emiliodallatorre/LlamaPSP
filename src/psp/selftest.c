@@ -1,5 +1,5 @@
 /* Runs without a screen, inside the PPSSPP emulator, as part of CI: compares the
- * VFPU kernels with the portable ones, then writes a short story. */
+ * VFPU kernels with the portable ones, then answers a question. */
 #include "kernels.h"
 #include "lpsp.h"
 
@@ -15,6 +15,8 @@ PSP_MODULE_INFO("LlamaPSP selftest", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_MAIN_THREAD_STACK_SIZE_KB(256);
 PSP_HEAP_SIZE_KB(-1024);
+
+#define ANSWER_TOKENS 24 /* as in tools/selftest.sh */
 
 static void say(const char *fmt, ...)
 {
@@ -87,25 +89,27 @@ static void test_kernels(void)
     check("silu_mul", a, b, COLS, 1e-3f);
 }
 
-static void test_story(void)
+static void test_answer(void)
 {
     lpsp_model m;
-    int err = lpsp_load(&m, "model.lpsp", 0, NULL, NULL);
+    int err = lpsp_load(&m, "model.lpsp", 64, NULL, NULL);
     if (err) {
         say("FAIL load: %s\n", lpsp_strerror(err));
         failures++;
         return;
     }
-    char buf[64];
-    int ids[32], n = lpsp_encode(&m.tok, "Once upon a time", ids, 32), token = ids[0];
+    char buf[256];
+    int ids[32], n = lpsp_encode_chat(&m.tok, "What is the capital of Italy?", 1, ids, 32);
+    int token = ids[0];
     lpsp_sampler greedy = {0.0f, 1.0f, 1};
-    say("STORY ");
-    for (int pos = 0; pos < 60; pos++) {
+    say("ANSWER ");
+    for (int pos = 0; pos < n - 1 + ANSWER_TOKENS; pos++) {
         float *logits = lpsp_forward(&m, token, pos, pos + 1 >= n);
-        int next = logits ? lpsp_sample(&greedy, logits, m.cfg.vocab_size) : ids[pos + 1];
-        lpsp_decode(&m.tok, token, next, buf);
-        say("%s", buf);
-        token = next;
+        token = logits ? lpsp_sample(&greedy, logits, m.cfg.vocab_size) : ids[pos + 1];
+        if (logits) {
+            lpsp_decode(&m.tok, token, buf);
+            say("%s", buf);
+        }
     }
     say("\n");
     lpsp_free(&m);
@@ -114,7 +118,7 @@ static void test_story(void)
 int main(void)
 {
     test_kernels();
-    test_story();
+    test_answer();
     say("%s\n", failures ? "SELFTEST FAILED" : "SELFTEST OK");
     sceKernelExitGame();
     return 0;

@@ -27,7 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install numpy pytest
+      - run: pip install numpy pytest "tokenizers<1"
+      - name: Find a cached model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: model-${{ hashFiles('tools/fetch_model.sh', 'tools/convert.py') }}
       - run: make test
 
   psp:
@@ -71,7 +76,12 @@ jobs:
         run: tools/build_ppsspp.sh "$PPSSPP_VERSION" "$HOME/ppsspp-headless"
       - name: Install the emulator's runtime libraries
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libopengl0 libglx0
-      - run: make all models/stories260K.lpsp
+      - name: Find a cached model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: model-${{ hashFiles('tools/fetch_model.sh', 'tools/convert.py') }}
+      - run: make all models/mango30M.lpsp
       - run: tools/selftest.sh "$HOME/ppsspp-headless/PPSSPPHeadless"
 
   release:
@@ -94,11 +104,16 @@ jobs:
         with:
           name: LlamaPSP
           path: package/LlamaPSP
-      - run: tools/fetch_model.sh stories15M
+      - name: Find a cached model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: model-${{ hashFiles('tools/fetch_model.sh', 'tools/convert.py') }}
+      - run: make models/mango30M.lpsp
       - name: Package
         run: |
-          cp models/stories15M.lpsp package/LlamaPSP/model.lpsp
-          cp LICENSE package/LlamaPSP/
+          cp models/mango30M.lpsp package/LlamaPSP/model.lpsp
+          cp -r LICENSE licenses package/LlamaPSP/
           cd package && zip -r LlamaPSP.zip LlamaPSP
       - name: Publish
         env:
