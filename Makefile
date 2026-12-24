@@ -25,8 +25,10 @@ test: all models/stories260K.lpsp
 	python3 -m pytest -q tests
 
 # Needs the pspdev toolchain on the PATH.
+VERSION ?= dev
 psp:
-	psp-cmake -S src/psp -B build/psp -DCMAKE_BUILD_TYPE=Release
+	psp-cmake -S src/psp -B build/psp -DCMAKE_BUILD_TYPE=Release \
+		-DAPP_VERSION=$(VERSION)
 	cmake --build build/psp
 
 clean:

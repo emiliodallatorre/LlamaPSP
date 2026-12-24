@@ -57,6 +57,7 @@ static void loading(size_t done, size_t total, void *user)
     ui_text(FONT_SMALL, SCREEN_W / 2, 142, FADED, 0, "Opening the storybook...");
     ui_rect(x, 160, w, 4, 0x40000000 | (FADED & 0xffffff));
     ui_rect(x, 160, w * (float)done / (float)total, 4, ACCENT);
+    ui_text(FONT_SMALL, SCREEN_W - MARGIN, 262, FADED, 1, APP_VERSION);
     ui_end();
 }
 
