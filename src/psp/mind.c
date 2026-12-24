@@ -78,7 +78,9 @@ static void on_layer(lpsp_model *m, int l, void *user)
             s->focus[i] = attention[i] / best;
         s->focus_sum = total / best;
     }
-    if (lens_on && s->state == THINKING && pos == s->count - 1) {
+    /* Switched on halfway through a token, it waits for the next one. */
+    if (lens_on && s->state == THINKING && pos == s->count - 1 &&
+        (!l || s->lens_layers == l)) {
         if (!l)
             looked_at = heat;
         look(l, m->x);
