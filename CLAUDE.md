@@ -1,6 +1,7 @@
 # LlamaPSP
 
 Demonstration project: running a small language model on a Sony PSP.
+Target hardware: a late PSP (64 MB RAM) with custom firmware.
 
 ## Git conventions
 
@@ -8,3 +9,25 @@ Demonstration project: running a small language model on a Sony PSP.
   commit message, e.g. `feat: add int8 matmul`, `fix: align weight buffers`.
 - Name branches `<type>/<short-description>`, in kebab-case, e.g.
   `feature/inference-engine`, `fix/kv-cache-overflow`, `docs/build-guide`.
+- Changes reach `main` through pull requests. The owner has given Claude
+  permission to open, approve and merge its own pull requests in this
+  repository (and only this one) once the tests pass.
+
+## Testing
+
+- New behaviour comes with tests, and GitHub Actions must run them.
+- `make test` builds the engine for the host and runs the test suite.
+- Model weights are never committed; `tools/fetch_model.sh` downloads them.
+
+## Layout
+
+- `src/engine/`: portable C99 engine, no PSP dependencies. Every hot loop goes
+  through `kernels.h`, so a platform can replace it.
+- `src/host/`: command-line runner for development machines.
+- `tools/`: model download and conversion to the `.lpsp` format.
+- `tests/`: pytest suite that drives the engine through a shared library.
+
+## Working style
+
+This is a just-for-fun project, and the owner tests it personally on a real
+PSP. Keep verification proportionate: one solid pass, not repeated re-checking.
