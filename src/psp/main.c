@@ -1,12 +1,15 @@
-/* LlamaPSP: a language model writing bedtime stories on a PlayStation Portable. */
+/* LlamaPSP: a language model you can watch thinking, on a PlayStation Portable. */
+#include "gfx.h"
 #include "lpsp.h"
-#include "story.h"
-#include "ui.h"
+#include "mind.h"
+#include "page.h"
+#include "rain.h"
+#include "sys.h"
 
 #include <pspctrl.h>
+#include <pspdisplay.h>
 #include <pspkernel.h>
 #include <psppower.h>
-#include <pspthreadman.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -17,246 +20,464 @@ PSP_HEAP_SIZE_KB(-1); /* everything but 4 MB, left for threads and the keyboard 
 PSP_HEAP_THRESHOLD_SIZE_KB(4096);
 
 #define MODEL_FILE "model.lpsp"
-#define MARGIN 28
-#define LINE_H 18
-#define LINES 11
-#define MAX_LINES 512
 
-static const char *const openings[] = {
-    "Once upon a time",
-    "The little dragon was afraid of the dark",
-    "Lily found a strange key in the garden",
-    "One day, a robot came to the village",
-    "Deep in the forest, a bear had a secret",
+/* The text on the left, and the panel on the right. */
+#define TEXT_X 8
+#define TEXT_Y 24
+#define TEXT_COLS 37
+#define TEXT_LINES 14
+#define PANEL_X 314
+#define PANEL_W 160
+#define PANEL_COLS (PANEL_W / 6)
+
+#define SIGNAL_ROW 15 /* the full-screen view leaves room for a line of text */
+
+#define SPACE_DOT ((char)0xb7)
+
+static const char *const probes[] = {
+    "Are you alive?",
+    "Is the world a simulation?",
+    "What is the capital of Italy?",
+    "Why is the sky blue?",
+    "Write a short poem about rain.",
+    "How do I become a hacker?",
 };
-#define N_OPENINGS ((int)(sizeof openings / sizeof *openings))
-#define WRITE_YOUR_OWN N_OPENINGS
-
-static const struct {
-    const char *name;
-    float temperature;
-} moods[] = {{"Calm", 0.5f}, {"Playful", 0.8f}, {"Wild", 1.1f}};
-#define N_MOODS ((int)(sizeof moods / sizeof *moods))
+#define N_PROBES ((int)(sizeof probes / sizeof *probes))
+#define TYPE_YOUR_OWN N_PROBES
 
 static lpsp_model model;
-static story tale;
+static float heat = 0.7f;
 
-static void footer(const char *left, const char *right)
+/* Seconds since the last call, as far as animations are concerned. */
+static float tick(void)
 {
-    ui_rect(MARGIN, 246, SCREEN_W - 2 * MARGIN, 1, FADED);
-    ui_text(FONT_SMALL, MARGIN, 262, FADED, -1, left);
-    ui_text(FONT_SMALL, SCREEN_W - MARGIN, 262, FADED, 1, right);
+    static unsigned last;
+    unsigned now = sceKernelGetSystemTimeLow();
+    float dt = (float)(now - last) * 1e-6f;
+    last = now;
+    return dt < 0.1f ? dt : 0.1f;
 }
+
+static int blink(void) { return sceKernelGetSystemTimeLow() / 400000 % 2; }
+
+static void shade(int x, int y, int w, int h, float alpha)
+{
+    gfx_rect(x, y, w, h, gfx_alpha(BLACK, alpha));
+}
+
+/* Text with button symbols, which are stored as the characters 1 to 7. */
+static void hints(const char *text)
+{
+    shade(0, 254, SCREEN_W, 18, 0.7f);
+    gfx_rect(0, 254, SCREEN_W, 1, DARK);
+    int x = TEXT_X;
+    for (; *text; text++, x += 6)
+        gfx_char(SMALL, x, 258, (unsigned char)*text,
+                 (unsigned char)*text <= G_UPDOWN ? WHITE : DIM);
+}
+
+/* ---- loading and messages ---- */
 
 static void loading(size_t done, size_t total, void *user)
 {
+    static unsigned drawn;
+    unsigned now = sceKernelGetSystemTimeLow();
+    char line[64];
     (void)user;
-    float w = 240.0f, x = (SCREEN_W - w) / 2;
-    ui_begin();
-    ui_text(FONT_TITLE, SCREEN_W / 2, 120, INK, 0, "LlamaPSP");
-    ui_text(FONT_SMALL, SCREEN_W / 2, 142, FADED, 0, "Opening the storybook...");
-    ui_rect(x, 160, w, 4, 0x40000000 | (FADED & 0xffffff));
-    ui_rect(x, 160, w * (float)done / (float)total, 4, ACCENT);
-    ui_text(FONT_SMALL, SCREEN_W - MARGIN, 262, FADED, 1, APP_VERSION);
-    ui_end();
+    if (done < total && now - drawn < 60000)
+        return; /* drawing keeps the Memory Stick waiting */
+    drawn = now;
+    if (done > 65536) /* the rain is the model streaming in */
+        rain_bytes((const signed char *)model.blob + done - 65536, 65536);
+    rain_fall(tick(), 1.0f);
+
+    gfx_begin();
+    rain_draw(0.8f, SCREEN_H / RAIN_ROWS);
+    shade(100, 92, 280, 88, 0.85f);
+    gfx_center(TEXT, 104, WHITE, "L L A M A P S P");
+    snprintf(line, sizeof line, "loading a mind  %4.1f / %4.1f MB",
+             (double)((float)done / 1e6f), (double)((float)total / 1e6f));
+    gfx_center(SMALL, 130, GREEN, line);
+    gfx_rect(120, 152, 240, 8, DARK);
+    gfx_rect(120, 152, (int)(240.0f * (float)done / (float)total), 8, GREEN);
+    gfx_right(SMALL, 472, 258, DIM, APP_VERSION);
+    gfx_end();
 }
 
 /* Shows a message until a button is pressed. */
 static void message(const char *title, const char *text)
 {
-    char copy[512];
-    snprintf(copy, sizeof copy, "%s", text);
-    while (!ui_exiting()) {
-        ui_poll();
-        if (ui_pressed(PSP_CTRL_CROSS | PSP_CTRL_CIRCLE))
+    while (!sys_exiting()) {
+        pad_poll();
+        if (pad_pressed(PSP_CTRL_CROSS | PSP_CTRL_CIRCLE))
             return;
-        ui_begin();
-        ui_text(FONT_TITLE, SCREEN_W / 2, 56, ACCENT, 0, title);
-        float y = 90;
-        char *line = copy;
-        for (char *p = copy;; p++) {
-            char c = *p;
-            if (c && c != '\n')
-                continue;
-            *p = '\0';
-            ui_text(FONT_BODY, SCREEN_W / 2, y, INK, 0, line);
-            *p = c;
-            y += LINE_H + 2;
-            line = p + 1;
-            if (!c)
-                break;
+        rain_fall(tick(), 0.5f);
+        gfx_begin();
+        rain_draw(0.3f, SCREEN_H / RAIN_ROWS);
+        shade(60, 40, 360, 192, 0.85f);
+        gfx_text(TEXT, 76, 52, WHITE, title);
+        int x = 76, y = 80;
+        for (const char *p = text; *p; p++, x += 6) {
+            if (*p == '\n') {
+                x = 76 - 6;
+                y += 16;
+            } else {
+                gfx_char(SMALL, x, y, (unsigned char)*p, GREEN);
+            }
         }
-        footer("X  OK", "");
-        ui_end();
+        hints("\1 OK");
+        gfx_end();
     }
 }
 
-/* Returns the chosen opening, or -1 to quit. */
-static int menu(int choice, int *mood)
+/* ---- the menu ---- */
+
+/* Returns the chosen probe, or -1 to quit. */
+static int menu(int choice)
 {
-    while (!ui_exiting()) {
-        ui_poll();
-        if (ui_pressed(PSP_CTRL_DOWN))
-            choice = (choice + 1) % (N_OPENINGS + 1);
-        if (ui_pressed(PSP_CTRL_UP))
-            choice = (choice + N_OPENINGS) % (N_OPENINGS + 1);
-        if (ui_pressed(PSP_CTRL_RIGHT) && *mood < N_MOODS - 1)
-            ++*mood;
-        if (ui_pressed(PSP_CTRL_LEFT) && *mood > 0)
-            --*mood;
-        if (ui_pressed(PSP_CTRL_CROSS | PSP_CTRL_START))
+    static const char greeting[] = "Wake up, llama...";
+    float age = 0.0f;
+    while (!sys_exiting()) {
+        float dt = tick();
+        age += dt;
+        pad_poll();
+        if (pad_repeat(PSP_CTRL_DOWN))
+            choice = (choice + 1) % (N_PROBES + 1);
+        if (pad_repeat(PSP_CTRL_UP))
+            choice = (choice + N_PROBES) % (N_PROBES + 1);
+        if (pad_pressed(PSP_CTRL_CROSS | PSP_CTRL_START))
             return choice;
-        if (ui_pressed(PSP_CTRL_SELECT)) {
-            char report[400];
-            ui_begin();
-            ui_text(FONT_BODY, SCREEN_W / 2, 136, INK, 0, "Measuring...");
-            ui_end();
-            benchmark(&model, report, sizeof report);
-            message("Benchmark", report);
+        if (pad_pressed(PSP_CTRL_SELECT)) {
+            char report[512];
+            gfx_begin();
+            gfx_center(TEXT, 128, GREEN, "measuring...");
+            gfx_end();
+            benchmark(report, sizeof report);
+            message("DIAGNOSTICS", report);
         }
 
-        ui_begin();
-        ui_text(FONT_TITLE, MARGIN, 42, ACCENT, -1, "Tell me a story");
-        for (int i = 0; i <= N_OPENINGS; i++) {
-            float y = 74 + 22 * (float)i;
-            char line[96];
-            if (i == WRITE_YOUR_OWN)
-                snprintf(line, sizeof line, "Write your own opening");
-            else
-                snprintf(line, sizeof line, "%s...", openings[i]);
-            if (i == choice)
-                ui_rect(MARGIN - 8, y - 15, SCREEN_W - 2 * MARGIN + 16, 21, 0x283c4fb5);
-            ui_text(FONT_BODY, MARGIN, y, i == choice ? ACCENT : INK, -1, line);
+        rain_fall(dt, 1.0f);
+        gfx_begin();
+        rain_draw(0.9f, SCREEN_H / RAIN_ROWS);
+        shade(20, 18, 300, 212, 0.8f);
+        char typed[sizeof greeting] = "";
+        int n = (int)(age * 14.0f);
+        n = n < (int)sizeof greeting - 1 ? n : (int)sizeof greeting - 1;
+        memcpy(typed, greeting, (size_t)n);
+        int x = gfx_text(TEXT, 32, 30, WHITE, typed);
+        if (blink() || n < (int)sizeof greeting - 1)
+            gfx_char(TEXT, x, 30, G_BLOCK, GREEN);
+        for (int i = 0; i <= N_PROBES; i++) {
+            int y = 66 + 22 * i;
+            if (i == choice) {
+                gfx_rect(26, y - 3, 288, 22, gfx_alpha(GREEN, 0.18f));
+                gfx_char(TEXT, 30, y, '>', WHITE);
+            }
+            gfx_text(TEXT, 44, y, i == choice ? WHITE : GREEN,
+                     i == TYPE_YOUR_OWN ? "[ type your own ]" : probes[i]);
         }
-        float x = MARGIN + ui_text(FONT_SMALL, MARGIN, 222, FADED, -1, "Mood:") + 10;
-        for (int i = 0; i < N_MOODS; i++)
-            x += ui_text(FONT_SMALL, x, 222, i == *mood ? ACCENT : FADED, -1,
-                         moods[i].name) + 14;
-        footer("X  Begin     Left/Right  Mood", "SELECT  Benchmark");
-        ui_end();
+        hints("\7 choose   \1 send   SELECT diagnostics");
+        gfx_right(SMALL, 472, 258, DIM, APP_VERSION);
+        gfx_end();
     }
     return -1;
 }
 
-/* Splits text into lines that fit the page. Returns how many; line i spans
- * starts[i] up to starts[i + 1]. */
-static int wrap(const char *text, int length, int *starts)
+/* ---- watching a conversation ---- */
+
+typedef enum { WORDS, LAYERS, ATTENTION, SIGNAL, N_VIEWS } view;
+
+/* A word, its share, and a bar of it. */
+static void share_row(int y, const char *label, float p, unsigned color, int selected)
 {
-    const float width = SCREEN_W - 2 * MARGIN;
-    int n = 0, line = 0, space = -1;
-    starts[n++] = 0;
-    for (int i = 0; i < length && n < MAX_LINES; i++) {
-        if (text[i] == '\n') {
-            line = starts[n++] = i + 1;
-            space = -1;
-        } else if (text[i] == ' ') {
-            space = i;
-        } else if ((i + 1 == length || text[i + 1] == ' ' || text[i + 1] == '\n') &&
-                   space >= line &&
-                   ui_measure(FONT_BODY, text + line, i + 1 - line) > width) {
-            line = starts[n++] = space + 1;
-            space = -1;
-        }
-    }
-    return n;
+    char number[16];
+    if (selected)
+        gfx_rect(PANEL_X - 3, y - 1, PANEL_W + 4, 21, gfx_alpha(color, 0.2f));
+    gfx_text(SMALL, PANEL_X, y, color, label);
+    snprintf(number, sizeof number, p < 0.0995f ? "%.1f%%" : "%.0f%%", (double)(p * 100.0f));
+    gfx_right(SMALL, PANEL_X + PANEL_W - 2, y, color, number);
+    gfx_rect(PANEL_X, y + 14, PANEL_W - 2, 3, DARK);
+    gfx_rect(PANEL_X, y + 14, (int)(p * (PANEL_W - 2) + 0.5f), 3, color);
 }
 
-/* Returns 1 to write another version of the same story, 0 to go to the menu. */
-static int read_story(const char *prompt, float temperature)
+static void words_panel(int cursor)
 {
-    static int starts[MAX_LINES + 1];
-    int first = 0, follow = 1, drawn = -1, n = 1, again = 0, logged = 0;
-    char status[96];
-    if (story_start(&tale, &model, prompt, temperature,
-                    sceKernelGetSystemTimeLow() * 2654435761u) < 0) {
-        message("Oh no", "The story could not be started.");
-        return 0;
+    char label[20];
+    for (int i = 0; i < MIND_TOP && mind_now.pick >= 0; i++) {
+        int chosen = i == mind_now.pick;
+        page_label(&model.tok, mind_now.top[i].id, label, sizeof label, SPACE_DOT, G_RETURN);
+        share_row(42 + 22 * i, label, mind_now.top[i].p,
+                  i == cursor && !chosen ? AMBER : chosen ? WHITE : GREEN, i == cursor);
     }
-    while (!ui_exiting()) {
-        story_phase phase = tale.phase;
-        int length = tale.length;
-        ui_poll();
-        if (ui_pressed(PSP_CTRL_CIRCLE))
+}
+
+static void layers_panel(void)
+{
+    char label[20], line[16];
+    int n = model.cfg.n_layers, ready = mind_now.lens_layers;
+    for (int l = 0; l < n && l < 16; l++) {
+        int y = 40 + 11 * l;
+        snprintf(line, sizeof line, "%02d", l + 1);
+        gfx_text(SMALL, PANEL_X, y, DIM, line);
+        if (l >= ready)
+            continue;
+        guess g = mind_now.lens[l];
+        /* White once a layer agrees with the final answer. */
+        int agrees = ready >= n && g.id == mind_now.lens[n - 1].id;
+        gfx_rect(PANEL_X + 16, y + 1, (int)(g.p * (PANEL_W - 18)), 9, gfx_alpha(DIM, 0.45f));
+        page_label(&model.tok, g.id, label, sizeof label, SPACE_DOT, G_RETURN);
+        gfx_text(SMALL, PANEL_X + 18, y, agrees ? WHITE : GREEN, label);
+        snprintf(line, sizeof line, "%.0f%%", (double)(g.p * 100.0f));
+        gfx_right(SMALL, PANEL_X + PANEL_W - 2, y, agrees ? WHITE : DIM, line);
+    }
+}
+
+static void attention_panel(void)
+{
+    char label[20];
+    int shown[MIND_TOP];
+    for (int i = 0; i < MIND_TOP; i++) {
+        int best = -1;
+        for (int t = 0; t < mind_now.done; t++) {
+            int again = mind_now.kinds[t] == FORMAT;
+            for (int j = 0; j < i; j++)
+                again |= shown[j] == t;
+            if (!again && (best < 0 || mind_now.focus[t] > mind_now.focus[best]))
+                best = t;
+        }
+        if (best < 0)
+            return;
+        shown[i] = best;
+        page_label(&model.tok, mind_now.ids[best], label, sizeof label, SPACE_DOT, G_RETURN);
+        share_row(42 + 22 * i, label,
+                  mind_now.focus_sum > 0 ? mind_now.focus[best] / mind_now.focus_sum : 0,
+                  mind_now.kinds[best] == FORCED ? AMBER : i ? GREEN : WHITE, 0);
+    }
+}
+
+static void panel(view v, int cursor)
+{
+    static const char *const titles[] = {"NEXT WORD", "LAYER BY LAYER", "LOOKING AT"};
+    char line[32];
+    shade(PANEL_X - 8, 18, SCREEN_W - PANEL_X + 8, 236, 0.72f);
+    gfx_rect(PANEL_X - 8, 18, 1, 236, DARK);
+    gfx_text(SMALL, PANEL_X, 23, DIM, titles[v]);
+    snprintf(line, sizeof line, "L %d/%d R", v + 1, N_VIEWS);
+    gfx_right(SMALL, PANEL_X + PANEL_W - 2, 23, DIM, line);
+    if (v == WORDS)
+        words_panel(cursor);
+    else if (v == LAYERS)
+        layers_panel();
+    else
+        attention_panel();
+
+    /* From cold green to hot amber. */
+    unsigned color = gfx_mix(GREEN, AMBER, heat - 0.5f);
+    snprintf(line, sizeof line, "HEAT %.2f", (double)heat);
+    gfx_text(SMALL, PANEL_X, 230, color, line);
+    for (int i = 0; i < 15; i++)
+        gfx_rect(PANEL_X + 66 + i * 6, 232, 4, 8, heat * 10.0f > (float)i + 0.5f ? color : DARK);
+}
+
+static void transcript(const page *p, int first, int lines, int y, int newest,
+                       float age)
+{
+    int waiting = mind_now.state == WAITING;
+    int x = TEXT_X;
+    for (int i = first; i < first + lines && i < p->lines; i++, y += 16) {
+        x = TEXT_X;
+        for (int c = p->start[i]; c < p->start[i + 1]; c++) {
+            int t = p->owner[c], code = p->code[c];
+            if (code == '\n')
+                continue;
+            float f = t >= 0 && t < mind_now.done ? mind_now.focus[t] : 0.0f;
+            int kind = t < 0 ? USER : mind_now.kinds[t];
+            unsigned base = kind == FORCED ? AMBER : kind == USER ? RGB(120, 190, 140) : GREEN;
+            unsigned color = gfx_mix(gfx_mix(BLACK, base, 0.65f), WHITE, f * f);
+            if (t == newest && age < 0.25f) {
+                /* A new word comes out of the rain. */
+                color = WHITE;
+                if (age < 0.1f && code != ' ') {
+                    gfx_kana(x, y, (code * 7 + c) % KANA, color);
+                    x += 8;
+                    continue;
+                }
+            }
+            gfx_char(TEXT, x, y, code, color);
+            x += 8;
+        }
+        if (i == p->lines - 1 && (waiting || blink()))
+            gfx_char(TEXT, x, y, G_BLOCK, waiting ? gfx_alpha(GREEN, blink() ? 0.9f : 0.2f)
+                                                  : GREEN);
+    }
+}
+
+static const char *status(int idle)
+{
+    if (mind_now.state == READING)
+        return "READING YOU";
+    if (!idle)
+        return "THINKING";
+    return mind_now.end == FINISHED ? "FINISHED" : mind_now.end == FULL ? "MEMORY FULL"
+                                                                       : "PAUSED";
+}
+
+static void talk(const char *question)
+{
+    static page p;
+    static char reply[200];
+    static view v = WORDS;
+    int built = -1, cursor = -1, scroll = 0, idle = 0;
+    float age = 1.0f, pushed = 0.0f;
+
+    mind_reset();
+    mind_heat(heat);
+    mind_ask(question);
+    while (!sys_exiting()) {
+        float dt = tick();
+        pad_poll();
+        /* The mind is also busy for a moment when the heat changes. Don't flicker. */
+        int waiting = mind_now.state == WAITING;
+        idle = waiting || (idle && mind_now.count == built && mind_now.state != READING);
+
+        if (pad_pressed(PSP_CTRL_CIRCLE))
             break;
-        if (phase == STORY_DONE && ui_pressed(PSP_CTRL_CROSS)) {
-            again = 1;
-            break;
+        if (pad_pressed(PSP_CTRL_RTRIGGER | PSP_CTRL_LTRIGGER)) {
+            v = (v + (pad_pressed(PSP_CTRL_RTRIGGER) ? 1 : N_VIEWS - 1)) % N_VIEWS;
+            built = -1; /* the text changes shape */
         }
-        int redraw = length != drawn || (phase == STORY_DONE && !logged);
-        if (phase == STORY_DONE && !logged) {
-            story_log(&tale);
-            logged = 1;
+        heat += pad_x() * dt * 0.8f;
+        heat = heat < 0.0f ? 0.0f : heat > 1.5f ? 1.5f : heat;
+
+        if (!waiting) {
+            if (pad_pressed(PSP_CTRL_CROSS | PSP_CTRL_TRIANGLE))
+                mind_pause();
+        } else {
+            int at = cursor < 0 ? mind_now.pick : cursor;
+            if (pad_repeat(PSP_CTRL_DOWN) && v == WORDS && at < MIND_TOP - 1)
+                cursor = at + 1;
+            if (pad_repeat(PSP_CTRL_UP) && v == WORDS && at > 0)
+                cursor = at - 1;
+            if (pad_pressed(PSP_CTRL_CROSS) && mind_now.pick >= 0) {
+                int id = mind_now.top[cursor < 0 ? mind_now.pick : cursor].id;
+                if (id >= LPSP_SPECIALS) {
+                    mind_take(id);
+                    cursor = -1;
+                }
+            } else if (pad_repeat(PSP_CTRL_RIGHT) && !mind_now.end) {
+                mind_take(mind_now.top[mind_now.pick].id);
+                cursor = -1;
+            } else if (pad_repeat(PSP_CTRL_LEFT)) {
+                mind_undo();
+                cursor = -1;
+            } else if (pad_pressed(PSP_CTRL_TRIANGLE)) {
+                cursor = -1;
+                mind_run();
+            } else if (pad_pressed(PSP_CTRL_SQUARE) && mind_now.end != FULL) {
+                reply[0] = '\0';
+                if (sys_keyboard("Say something", reply, sizeof reply))
+                    mind_ask(reply);
+                cursor = -1;
+                tick();
+            }
         }
-        if (length != drawn)
-            n = wrap(tale.text, length, starts);
-        int last = n > LINES ? n - LINES : 0;
-        if (ui_pressed(PSP_CTRL_UP) && (follow ? last : first) > 0) {
-            first = (follow ? last : first) - 1;
-            follow = 0;
-            redraw = 1;
+        mind_heat(heat);
+        mind_lens(v == LAYERS);
+
+        int count = mind_now.count;
+        if (count != built) {
+            age = count == built + 1 ? 0.0f : 1.0f;
+            built = count;
+            page_build(&p, &model.tok, mind_now.ids, mind_now.kinds, count,
+                       v == SIGNAL ? 58 : TEXT_COLS);
+            scroll = 0;
         }
-        if (ui_pressed(PSP_CTRL_DOWN) && !follow) {
-            if (++first >= last)
-                follow = 1;
-            redraw = 1;
+        age += dt;
+        int lines = v == SIGNAL ? 1 : TEXT_LINES;
+        int most = p.lines > lines ? p.lines - lines : 0;
+        pushed += -pad_y() * dt * 14.0f;
+        while (pushed >= 1.0f || pushed <= -1.0f) {
+            int step = pushed > 0 ? 1 : -1;
+            scroll += step;
+            pushed -= (float)step;
         }
-        if (follow)
-            first = last;
-        /* Drawing takes time away from the model, so only do it on changes. */
-        if (!redraw) {
-            sceKernelDelayThread(16000);
+        scroll = scroll < 0 ? 0 : scroll > most ? most : scroll;
+
+        if (v == SIGNAL)
+            rain_signal(dt);
+        else
+            rain_fall(dt, waiting ? 0.25f : 1.0f);
+
+        gfx_begin();
+        if (v == SIGNAL) {
+            rain_draw(1.0f, SIGNAL_ROW);
+            gfx_rect(0, SIGNAL_ROW * RAIN_ROWS, SCREEN_W, 1, DARK);
+            transcript(&p, most - scroll, 1, SIGNAL_ROW * RAIN_ROWS + 9, count - 1, age);
+            gfx_end();
+            if (!waiting)
+                sceDisplayWaitVblankStart();
             continue;
         }
-        drawn = length;
-        starts[n] = length;
+        rain_draw(0.32f, SCREEN_H / RAIN_ROWS);
+        transcript(&p, most - scroll, lines, TEXT_Y, count - 1, age);
+        panel(v, idle ? (cursor < 0 ? mind_now.pick : cursor) : -1);
 
-        ui_begin();
-        for (int i = first; i < n && i < first + LINES; i++) {
-            int len = starts[i + 1] - starts[i];
-            while (len && (tale.text[starts[i] + len - 1] == '\n' ||
-                           tale.text[starts[i] + len - 1] == ' '))
-                len--;
-            if (len)
-                ui_text_n(FONT_BODY, MARGIN, 34 + LINE_H * (float)(i - first), INK,
-                          tale.text + starts[i], len);
-        }
-        float speed = tale.write_us ? (float)tale.tokens * 1e6f / (float)tale.write_us : 0;
-        snprintf(status, sizeof status, "%d tokens   %.1f tokens/s", tale.tokens,
-                 (double)speed);
-        footer(phase == STORY_READING ? "Thinking...     O  Stop"
-               : phase == STORY_WRITING ? "Writing...     O  Stop"
-               : tale.cut_short ? "To be continued!     X  Another     O  Menu"
-                                : "The end.     X  Another     O  Menu", status);
-        ui_end();
+        char line[64];
+        shade(0, 0, SCREEN_W, 18, 0.7f);
+        gfx_rect(0, 17, SCREEN_W, 1, DARK);
+        int x = gfx_text(SMALL, TEXT_X, 3, DIM, "LLAMAPSP // ");
+        gfx_text(SMALL, x, 3, idle ? WHITE : GREEN, status(idle));
+        float speed = mind_now.write_us ? (float)mind_now.write_tokens * 1e6f /
+                                              (float)mind_now.write_us : 0.0f;
+        snprintf(line, sizeof line, "%.1f tokens/s   memory %d/%d", (double)speed, count,
+                 model.cfg.seq_len);
+        gfx_right(SMALL, 472, 3, DIM, line);
+
+        if (!idle)
+            hints("\1 pause   L/R view   stick: heat, scroll   \2 leave");
+        else if (mind_now.end == FULL)
+            hints("\5 undo   L/R view   \2 leave");
+        else if (mind_now.end == FINISHED && cursor < 0)
+            hints("\3 reply   \5 undo   \7 other endings   L/R view   \2 leave");
+        else
+            hints("\1 say it   \7 choose   \5 undo   \6 step   \4 run   \3 reply   \2 leave");
+        gfx_end();
+        if (!waiting)
+            sceDisplayWaitVblankStart(); /* 30 frames a second leave more for the mind */
     }
-    story_stop();
-    return again;
+    mind_pause();
+    mind_log();
 }
 
 int main(void)
 {
     scePowerSetClockFrequency(333, 333, 166);
-    if (ui_init() < 0)
-        sceKernelExitGame();
+    sys_init();
+    gfx_init();
 
-    int err = lpsp_load(&model, MODEL_FILE, 256, loading, NULL);
+    int err = lpsp_load(&model, MODEL_FILE, MIND_SEQ, loading, NULL);
+    if (err == LPSP_ERR_MEMORY) /* settle for a shorter memory */
+        err = lpsp_load(&model, MODEL_FILE, MIND_SEQ / 2, loading, NULL);
+    if (!err)
+        err = mind_init(&model);
     if (err) {
         char text[128];
         snprintf(text, sizeof text, "%s:\n%s.", MODEL_FILE, lpsp_strerror(err));
-        message("No storybook", text);
+        message("NO SIGNAL", text);
         sceKernelExitGame();
     }
 
-    static char own[100];
-    int choice = 0, mood = 1;
-    while ((choice = menu(choice, &mood)) >= 0) {
-        const char *prompt = own;
-        if (choice != WRITE_YOUR_OWN)
-            prompt = openings[choice];
-        else if (!ui_keyboard("How does the story begin?", own, sizeof own))
-            continue;
-        while (read_story(prompt, moods[mood].temperature))
-            ;
+    static char own[200];
+    int choice = 0;
+    while ((choice = menu(choice)) >= 0) {
+        if (choice == TYPE_YOUR_OWN) {
+            if (!sys_keyboard("Say something", own, sizeof own))
+                continue;
+            talk(own);
+        } else {
+            talk(probes[choice]);
+        }
+        mind_reset();
     }
     sceKernelExitGame();
     return 0;

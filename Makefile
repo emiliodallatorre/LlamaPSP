@@ -14,14 +14,15 @@ $(B)/llamapsp: src/host/main.c $(ENGINE) $(HEADERS)
 	@mkdir -p $(B)
 	$(CC) $(WARN) $(CFLAGS) -Isrc/engine -o $@ src/host/main.c $(ENGINE) -lm
 
-$(B)/liblpsp.so: $(ENGINE) $(HEADERS)
+# For the tests; includes the one part of the PSP app that isn't tied to it.
+$(B)/liblpsp.so: $(ENGINE) $(HEADERS) src/psp/page.c src/psp/page.h
 	@mkdir -p $(B)
-	$(CC) $(WARN) $(CFLAGS) -fPIC -shared -Isrc/engine -o $@ $(ENGINE) -lm
+	$(CC) $(WARN) $(CFLAGS) -fPIC -shared -Isrc/engine -o $@ $(ENGINE) src/psp/page.c -lm
 
-models/stories260K.lpsp: tools/convert.py tools/fetch_model.sh
-	tools/fetch_model.sh stories260K
+models/mango30M.lpsp: tools/convert.py tools/fetch_model.sh
+	tools/fetch_model.sh
 
-test: all models/stories260K.lpsp
+test: all models/mango30M.lpsp
 	python3 -m pytest -q tests
 
 # Needs the pspdev toolchain on the PATH.

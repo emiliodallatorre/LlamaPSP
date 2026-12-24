@@ -1,25 +1,17 @@
 #!/bin/sh
-# Downloads a TinyStories model and converts it for the PSP.
-# Usage: tools/fetch_model.sh [stories15M|stories42M|stories260K] [output dir]
+# Downloads the language model and converts it for the PSP.
+# Usage: tools/fetch_model.sh [output dir]
 set -eu
-name=${1:-stories15M}
-out=${2:-models}
+out=${1:-models}
 here=$(dirname "$0")
-hf=https://huggingface.co/karpathy/tinyllamas/resolve/main
-gh=https://raw.githubusercontent.com/karpathy/llama2.c/master
+name=Veyra2-Mango-30M-Instruct
+revision=43d0d1121a1aff83ce3ceee4f9783e0f3e88813f
+url=https://huggingface.co/veyra-ai/$name/resolve/$revision
 
-case $name in
-stories260K) model=$hf/stories260K/stories260K.bin tok=$hf/stories260K/tok512.bin ;;
-stories15M | stories42M) model=$hf/$name.bin tok=$gh/tokenizer.bin ;;
-*) echo "unknown model: $name" >&2; exit 1 ;;
-esac
-
-fetch() {
-    [ -s "$2" ] && return
-    curl -fL --retry 4 -o "$2.part" "$1"
-    mv "$2.part" "$2"
-}
-mkdir -p "$out"
-fetch "$model" "$out/$name.bin"
-fetch "$tok" "$out/$(basename "$tok")"
-python3 "$here/convert.py" "$out/$name.bin" "$out/$(basename "$tok")" "$out/$name.lpsp"
+mkdir -p "$out/$name"
+for f in config.json tokenizer.json model.safetensors; do
+    [ -s "$out/$name/$f" ] && continue
+    curl -fL --retry 4 -o "$out/$name/$f.part" "$url/$f"
+    mv "$out/$name/$f.part" "$out/$name/$f"
+done
+python3 "$here/convert.py" "$out/$name" "$out/mango30M.lpsp"

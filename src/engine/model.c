@@ -76,15 +76,17 @@ static int parse(lpsp_model *m, size_t size, int max_seq)
     c->max_token_len = (int)h[9];
     int shared = (int)h[10];
     uint32_t token_bytes = h[11];
+    memcpy(&c->rope_theta, &h[13], 4);
+    memcpy(&c->norm_eps, &h[14], 4);
 
     if (!in_range(c->dim, 4, 4096) || !in_range(c->hidden_dim, 4, 16384) ||
         !in_range(c->n_layers, 1, 64) || !in_range(c->n_heads, 1, 64) ||
         !in_range(c->n_kv_heads, 1, c->n_heads) ||
-        !in_range(c->vocab_size, 259, 1 << 17) ||
+        !in_range(c->vocab_size, 260, 1 << 17) ||
         !in_range(c->seq_len, 1, 1 << 14) ||
         !in_range(c->max_token_len, 1, 1024) || c->dim % c->n_heads ||
         c->n_heads % c->n_kv_heads || (c->dim / c->n_heads) % 2 ||
-        token_bytes > size)
+        token_bytes > size || !(c->rope_theta >= 1.0f) || !(c->norm_eps > 0.0f))
         return LPSP_ERR_FORMAT;
 
     int head_dim = c->dim / c->n_heads;
@@ -95,9 +97,9 @@ static int parse(lpsp_model *m, size_t size, int max_seq)
     size_t vocab = (size_t)c->vocab_size;
     t->vocab_size = c->vocab_size;
     t->max_token_len = c->max_token_len;
-    t->scores = take(&cur, vocab * 4);
     t->offsets = take(&cur, (vocab + 1) * 4);
     t->sorted = take(&cur, vocab * 4);
+    t->merges = take(&cur, vocab * 8);
     t->bytes = take(&cur, token_bytes);
     if (!cur.ok)
         return LPSP_ERR_FORMAT;
@@ -151,7 +153,7 @@ static int alloc_state(lpsp_model *m)
     size_t cache = align_up((size_t)c->n_layers * seq * stride *
                             (size_t)c->n_kv_heads, 16);
     size_t vocab = align_up((size_t)c->vocab_size, 16);
-    size_t total = 2 * dim + 2 * hidden + 2 * heads + align_up(seq, 16) +
+    size_t total = 2 * dim + 2 * hidden + 2 * heads + 2 * align_up(seq, 16) +
                    vocab + rope + 2 * cache;
 
     float *p = m->state = memalign(LPSP_ALIGN, total * sizeof(float));
@@ -165,6 +167,7 @@ static int alloc_state(lpsp_model *m)
     m->q = p; p += heads;
     m->xb2 = p; p += heads;
     m->att = p; p += align_up(seq, 16);
+    m->att_mean = p; p += align_up(seq, 16);
     m->logits = p; p += vocab;
     m->rope = p; p += rope;
     m->k_cache = p; p += cache;
@@ -172,7 +175,7 @@ static int alloc_state(lpsp_model *m)
 
     for (size_t i = 0; i < half; i++) {
         /* Single precision throughout: the PSP emulates doubles in software. */
-        float freq = powf(10000.0f, -(float)i / (float)half);
+        float freq = powf(c->rope_theta, -(float)i / (float)half);
         for (size_t pos = 0; pos < seq; pos++) {
             float a = (float)pos * freq;
             m->rope[(pos * half + i) * 2] = cosf(a);
@@ -230,12 +233,12 @@ void lpsp_free(lpsp_model *m)
 
 /* ---- forward pass ---- */
 
-static void rmsnorm(float *out, const float *x, const float *weight, int n)
+static void rmsnorm(float *out, const float *x, const float *weight, int n, float eps)
 {
     float ss = 0.0f;
     for (int i = 0; i < n; i++)
         ss += x[i] * x[i];
-    float s = 1.0f / sqrtf(ss / (float)n + 1e-5f);
+    float s = 1.0f / sqrtf(ss / (float)n + eps);
     for (int i = 0; i < n; i++)
         out[i] = weight[i] * x[i] * s;
 }
@@ -286,6 +289,7 @@ static void attention(lpsp_model *m, int l, int pos)
     float *k = keys + pos * kv_stride, *v = values + pos * kv_stride;
     const float *rope = m->rope + pos * head_dim;
     float norm = 1.0f / sqrtf((float)head_dim);
+    float share = 1.0f / (float)c->n_heads;
 
     /* xb2 has room for the padded rows of every head, the caches may not. */
     matvec(m->xb2, &y->wk, m->xb);
@@ -299,6 +303,8 @@ static void attention(lpsp_model *m, int l, int pos)
     split_heads(m->q, c->n_heads, head_dim, stride);
     rotate(m->q, rope, c->n_heads, head_dim, stride);
 
+    if (m->on_layer)
+        memset(m->att_mean, 0, (size_t)(pos + 1) * sizeof(float));
     for (int h = 0; h < c->n_heads; h++) {
         const float *q = m->q + h * stride;
         float *out = m->xb2 + h * stride;
@@ -306,6 +312,8 @@ static void attention(lpsp_model *m, int l, int pos)
         for (int t = 0; t <= pos; t++)
             m->att[t] = lpsp_dot(q, keys + t * kv_stride + off, stride) * norm;
         lpsp_softmax(m->att, pos + 1);
+        if (m->on_layer)
+            lpsp_axpy(m->att_mean, share, m->att, pad4(pos + 1));
         memset(out, 0, (size_t)stride * sizeof *out);
         for (int t = 0; t <= pos; t++)
             lpsp_axpy(out, m->att[t], values + t * kv_stride + off, stride);
@@ -326,23 +334,29 @@ static void feed_forward(lpsp_model *m, int l)
     matvec(m->xb, &y->w2, m->h1);
 }
 
+float *lpsp_lens(lpsp_model *m, const float *x)
+{
+    rmsnorm(m->xb, x, m->final_norm, m->cfg.dim, m->cfg.norm_eps);
+    matvec(m->logits, &m->classifier, m->xb);
+    return m->logits;
+}
+
 float *lpsp_forward(lpsp_model *m, int token, int pos, int want_logits)
 {
     int dim = m->cfg.dim;
+    float eps = m->cfg.norm_eps;
     embed(m->x, &m->embedding, token);
     for (int l = 0; l < m->cfg.n_layers; l++) {
-        rmsnorm(m->xb, m->x, m->layers[l].att_norm, dim);
+        rmsnorm(m->xb, m->x, m->layers[l].att_norm, dim, eps);
         attention(m, l, pos);
         for (int i = 0; i < dim; i++)
             m->x[i] += m->xb[i];
-        rmsnorm(m->xb, m->x, m->layers[l].ffn_norm, dim);
+        rmsnorm(m->xb, m->x, m->layers[l].ffn_norm, dim, eps);
         feed_forward(m, l);
         for (int i = 0; i < dim; i++)
             m->x[i] += m->xb[i];
+        if (m->on_layer)
+            m->on_layer(m, l, m->user);
     }
-    if (!want_logits)
-        return NULL;
-    rmsnorm(m->xb, m->x, m->final_norm, dim);
-    matvec(m->logits, &m->classifier, m->xb);
-    return m->logits;
+    return want_logits ? lpsp_lens(m, m->x) : NULL;
 }
