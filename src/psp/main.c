@@ -13,7 +13,8 @@
 PSP_MODULE_INFO("LlamaPSP", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_MAIN_THREAD_STACK_SIZE_KB(128);
-PSP_HEAP_SIZE_KB(-4096); /* everything but 4 MB, left for threads and the keyboard */
+PSP_HEAP_SIZE_KB(-1); /* everything but 4 MB, left for threads and the keyboard */
+PSP_HEAP_THRESHOLD_SIZE_KB(4096);
 
 #define MODEL_FILE "model.lpsp"
 #define MARGIN 28

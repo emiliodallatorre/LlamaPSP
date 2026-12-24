@@ -192,6 +192,8 @@ int ui_keyboard(const char *title, char *text, int size)
         return 0;
 
     for (int open = 1; open;) {
+        if (exiting)
+            sceKernelExitGame();
         ui_begin();
         sceGuFinish();
         sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);

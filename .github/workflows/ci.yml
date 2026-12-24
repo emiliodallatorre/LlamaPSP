@@ -53,5 +53,7 @@ jobs:
       - name: Build the emulator
         if: steps.emulator.outputs.cache-hit != 'true'
         run: tools/build_ppsspp.sh "$PPSSPP_VERSION" "$HOME/ppsspp-headless"
+      - name: Install the emulator's runtime libraries
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libopengl0 libglx0
       - run: make all models/stories260K.lpsp
       - run: tools/selftest.sh "$HOME/ppsspp-headless/PPSSPPHeadless"
