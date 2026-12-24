@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time per branch. A newer push replaces an unfinished run of a pull
+# request, but never one on main, which may be publishing a release.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   PSPDEV_VERSION: v20261203
   PPSSPP_VERSION: v2.0.2
@@ -27,8 +33,12 @@ jobs:
   psp:
     name: PSP build and emulator test
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version comes from the history and tags
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -39,7 +49,13 @@ jobs:
             tar xz -C "$HOME"
           echo "PSPDEV=$HOME/pspdev" >> "$GITHUB_ENV"
           echo "$HOME/pspdev/bin" >> "$GITHUB_PATH"
-      - run: make psp
+      - name: Choose the version
+        id: version
+        run: |
+          version=dev
+          if [ "$GITHUB_REF" = refs/heads/main ]; then version=$(tools/next_version.py); fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+      - run: make psp VERSION=${{ steps.version.outputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: LlamaPSP
@@ -57,3 +73,40 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libopengl0 libglx0
       - run: make all models/stories260K.lpsp
       - run: tools/selftest.sh "$HOME/ppsspp-headless/PPSSPPHeadless"
+
+  release:
+    name: Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [engine, psp]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.psp.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy
+      - name: Fetch the tested build
+        uses: actions/download-artifact@v4
+        with:
+          name: LlamaPSP
+          path: package/LlamaPSP
+      - run: tools/fetch_model.sh stories15M
+      - name: Package
+        run: |
+          cp models/stories15M.lpsp package/LlamaPSP/model.lpsp
+          cp LICENSE package/LlamaPSP/
+          cd package && zip -r LlamaPSP.zip LlamaPSP
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "$VERSION is already published."
+          else
+            gh release create "$VERSION" package/LlamaPSP.zip \
+              --target "$GITHUB_SHA" --title "LlamaPSP $VERSION" --generate-notes
+          fi

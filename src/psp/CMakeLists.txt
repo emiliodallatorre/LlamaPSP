@@ -13,6 +13,8 @@ add_executable(selftest selftest.c)
 target_link_libraries(selftest engine)
 
 add_executable(app main.c story.c ui.c)
+set(APP_VERSION dev CACHE STRING "Version shown in the app")
+target_compile_definitions(app PRIVATE APP_VERSION="${APP_VERSION}")
 target_link_libraries(app engine intrafont pspgum pspgu pspge pspdisplay
                       pspctrl psputility psppower)
 create_pbp_file(TARGET app TITLE "LlamaPSP" MEMSIZE 1 BUILD_PRX

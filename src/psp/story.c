@@ -139,6 +139,7 @@ void benchmark(lpsp_model *m, char *report, int size)
 
     float weights = (float)c->rows * (float)c->cols;
     snprintf(report, (size_t)size,
+             "LlamaPSP " APP_VERSION "\n"
              "CPU clock: %d MHz\n"
              "Layers: %.1f ms per token\n"
              "Word scores: %.1f ms per token\n"

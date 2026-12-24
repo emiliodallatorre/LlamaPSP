@@ -67,6 +67,13 @@ GitHub Actions also builds the PSP version and runs a self-test inside the
 [PPSSPP](https://www.ppsspp.org) emulator, checking that the vector code agrees
 with the portable code and that the PSP writes the same story as a computer.
 
+## Releases
+
+Every push to `main` that passes the tests is published as a new release. The
+version comes from the [Conventional Commits](https://www.conventionalcommits.org/)
+since the last one: `feat` raises the minor version, a breaking change the major
+version (the minor one before 1.0.0), and anything else the patch version.
+
 ## License
 
 MIT. The model architecture, tokenizer format and TinyStories checkpoints come

@@ -13,6 +13,13 @@ Target hardware: a late PSP (64 MB RAM) with custom firmware.
   permission to open, approve and merge its own pull requests in this
   repository (and only this one) once the tests pass.
 
+## Releases
+
+- Every push to `main` publishes a release once CI passes. Don't tag by hand.
+- `tools/next_version.py` derives the version from the commit messages, so the
+  title of a squash-merged pull request decides it: `feat` for a minor version,
+  `!` or `BREAKING CHANGE:` for a breaking one, anything else for a patch.
+
 ## Testing
 
 - New behaviour comes with tests, and GitHub Actions must run them.
