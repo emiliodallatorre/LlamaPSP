@@ -27,6 +27,7 @@ typedef struct {
 
     int ids[MIND_SEQ]; /* the conversation */
     unsigned char kinds[MIND_SEQ];
+    float sure[MIND_SEQ]; /* how likely it found the tokens of its answers */
     volatile int count;
     volatile int done; /* how many of them it has read */
 

@@ -46,6 +46,16 @@ def test_characters_split_between_tokens(engine):
     assert build(engine, ids[:-1], [MODEL] * (len(ids) - 1))[0] == ["a"]
 
 
+def test_letters_that_chirp(engine):
+    ids = engine.encode("Hi you\n")
+    _, p = build(engine, ids, [MODEL] * len(ids))
+    heard = [lib.page_letter(C.byref(p), c, c + 1) for c in range(p.length)]
+    assert [h >= 0 for h in heard] == [True, True, False, True, True, True, False]
+    assert heard[0] == 0 and heard[5] == p.owner[5]
+    assert lib.page_letter(C.byref(p), 0, 3) == p.owner[1]
+    assert lib.page_letter(C.byref(p), 3, 3) == -1
+
+
 def test_labels(engine):
     def label(token, size=20):
         out = C.create_string_buffer(size)

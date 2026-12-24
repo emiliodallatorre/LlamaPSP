@@ -4,6 +4,7 @@
 #include "mind.h"
 #include "page.h"
 #include "signal.h"
+#include "sound.h"
 #include "sys.h"
 
 #include <pspctrl.h>
@@ -120,6 +121,7 @@ static void message(const char *title, const char *text)
 static int menu(int choice)
 {
     static const char greeting[] = "Wake up, llama...";
+    int letters = 0;
     float age = 0.0f;
     while (!sys_exiting()) {
         float dt = tick();
@@ -145,6 +147,9 @@ static int menu(int choice)
         int n = (int)(age * 14.0f);
         n = n < (int)sizeof greeting - 1 ? n : (int)sizeof greeting - 1;
         memcpy(typed, greeting, (size_t)n);
+        if (n > letters && greeting[n - 1] != ' ')
+            sound_chirp(0.5f);
+        letters = n;
         int x = gfx_text(TEXT, 32, 30, WHITE, typed);
         if (blink() || n < (int)sizeof greeting - 1)
             gfx_char(TEXT, x, 30, G_BLOCK, GREEN);
@@ -259,14 +264,14 @@ static void panel(view v, int cursor)
         gfx_rect(PANEL_X + 66 + i * 6, 232, 4, 8, heat * 10.0f > (float)i + 0.5f ? color : DARK);
 }
 
-static void transcript(const page *p, int first, int lines, int y, int newest,
-                       float age)
+/* shown: how many characters have been typed out so far. */
+static void transcript(const page *p, int first, int lines, int y, int shown)
 {
-    int waiting = mind_now.state == WAITING;
+    int typing = shown < p->length, waiting = mind_now.state == WAITING && !typing;
     int x = TEXT_X;
     for (int i = first; i < first + lines && i < p->lines; i++, y += 16) {
         x = TEXT_X;
-        for (int c = p->start[i]; c < p->start[i + 1]; c++) {
+        for (int c = p->start[i]; c < p->start[i + 1] && c < shown; c++) {
             int t = p->owner[c], code = p->code[c];
             if (code == '\n')
                 continue;
@@ -274,14 +279,17 @@ static void transcript(const page *p, int first, int lines, int y, int newest,
             int kind = t < 0 ? USER : mind_now.kinds[t];
             unsigned base = kind == FORCED ? AMBER : kind == USER ? RGB(120, 190, 140) : GREEN;
             unsigned color = gfx_mix(gfx_mix(BLACK, base, 0.65f), WHITE, f * f);
-            if (t == newest && age < 0.25f)
+            if (typing && c >= shown - 2)
                 color = WHITE;
             gfx_char(TEXT, x, y, code, color);
             x += 8;
         }
-        if (i == p->lines - 1 && (waiting || blink()))
+        if (i < p->lines - 1 && p->start[i + 1] <= shown)
+            continue;
+        if (waiting || typing || blink())
             gfx_char(TEXT, x, y, G_BLOCK, waiting ? gfx_alpha(GREEN, blink() ? 0.9f : 0.2f)
                                                   : GREEN);
+        break;
     }
 }
 
@@ -295,13 +303,28 @@ static const char *status(int idle)
                                                                        : "PAUSED";
 }
 
+/* Types out another dt seconds' worth of the text, with a chirp for each letter.
+ * Returns how many characters are shown; speed is in characters per second. */
+static float type_on(const page *p, float shown, float speed, float dt)
+{
+    int from = (int)shown;
+    shown += speed * dt;
+    if (shown > (float)p->length)
+        shown = (float)p->length;
+    int token = page_letter(p, from, (int)shown);
+    if (token >= 0)
+        sound_chirp(mind_now.sure[token]);
+    return shown;
+}
+
 static void talk(const char *question)
 {
     static page p;
     static char reply[200];
     static view v = WORDS;
     int built = -1, cursor = -1, scroll = 0, idle = 0;
-    float age = 1.0f, pushed = 0.0f;
+    int known = 0; /* how many tokens p was made from */
+    float shown = 0.0f, speed = 0.0f, pushed = 0.0f;
 
     mind_reset();
     mind_heat(heat);
@@ -366,14 +389,20 @@ static void talk(const char *question)
         int count = mind_now.count;
         if (count != built) {
             int before = p.lines, reshaped = built < 0;
-            age = count == built + 1 ? 0.0f : 1.0f;
             built = count;
             page_build(&p, &model.tok, mind_now.ids, mind_now.kinds, count,
                        v == SIGNAL ? 58 : TEXT_COLS);
             /* Whoever is reading further up stays there. */
             scroll = reshaped || !scroll ? 0 : scroll + p.lines - before;
+            /* Its own words are typed out, in time for the next one to arrive. */
+            int kind = count ? mind_now.kinds[count - 1] : FORMAT;
+            if (count < known || (kind != MODEL && kind != FORCED))
+                shown = (float)p.length;
+            speed = ((float)p.length - shown) / 0.2f;
+            speed = speed < 24.0f ? 24.0f : speed;
+            known = count;
         }
-        age += dt;
+        shown = type_on(&p, shown, speed, dt);
         int lines = v == SIGNAL ? 1 : TEXT_LINES;
         int most = p.lines > lines ? p.lines - lines : 0;
         pushed += -pad_y() * dt * 14.0f;
@@ -389,13 +418,13 @@ static void talk(const char *question)
         if (v == SIGNAL) {
             signal_draw();
             gfx_rect(0, SIGNAL_ROW_H * SIGNAL_ROWS, SCREEN_W, 1, DARK);
-            transcript(&p, most - scroll, 1, SIGNAL_ROW_H * SIGNAL_ROWS + 9, count - 1, age);
+            transcript(&p, most - scroll, 1, SIGNAL_ROW_H * SIGNAL_ROWS + 9, (int)shown);
             gfx_end();
             if (!waiting)
                 sceDisplayWaitVblankStart();
             continue;
         }
-        transcript(&p, most - scroll, lines, TEXT_Y, count - 1, age);
+        transcript(&p, most - scroll, lines, TEXT_Y, (int)shown);
         panel(v, idle ? (cursor < 0 ? mind_now.pick : cursor) : -1);
 
         char line[64];
@@ -434,6 +463,7 @@ int main(void)
     scePowerSetClockFrequency(333, 333, 166);
     sys_init();
     gfx_init();
+    sound_init();
 
     int err = lpsp_load(&model, MODEL_FILE, MIND_SEQ, loading, NULL);
     if (err == LPSP_ERR_MEMORY) /* settle for a shorter memory */

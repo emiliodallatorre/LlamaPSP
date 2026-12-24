@@ -23,7 +23,8 @@ firmware.
    replacing any older version
 3. Start LlamaPSP from the Game menu, and pick a question or type your own
 
-The text glows where the model is looking. L and R change the view:
+Its answer is typed out with a chirp for every letter: the surer the model is of a
+word, the higher the pitch. The text glows where the model is looking. L and R change the view:
 
 | View | What it shows |
 |---|---|

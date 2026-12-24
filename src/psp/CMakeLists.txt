@@ -12,11 +12,11 @@ target_link_libraries(engine PUBLIC m)
 add_executable(selftest selftest.c)
 target_link_libraries(selftest engine)
 
-add_executable(app main.c mind.c page.c signal.c gfx.c sys.c)
+add_executable(app main.c mind.c page.c signal.c gfx.c sound.c sys.c)
 set(APP_VERSION dev CACHE STRING "Version shown in the app")
 target_compile_definitions(app PRIVATE APP_VERSION="${APP_VERSION}")
 target_compile_options(app PRIVATE -O2 -Wall -Wextra -Wdouble-promotion)
-target_link_libraries(app engine pspgu pspge pspdisplay pspctrl psputility psppower)
+target_link_libraries(app engine pspgu pspge pspdisplay pspctrl pspaudio psputility psppower)
 create_pbp_file(TARGET app TITLE "LlamaPSP" MEMSIZE 1 BUILD_PRX
                 ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png
                 BACKGROUND_PATH ${CMAKE_CURRENT_SOURCE_DIR}/background.png
