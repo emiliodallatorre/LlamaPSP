@@ -123,7 +123,10 @@ def test_tokenizer_matches_the_original(engine, source):
         ids = engine.encode(text)
         assert ids == original.encode(text).ids, repr(text)
         assert engine.decode(ids) == text
-    assert len(engine.encode(TEXT, limit=5)) == 5
+    # What doesn't fit is cut off at the end, not inside every word.
+    whole = engine.encode(TEXT)
+    for limit in range(1, len(whole) + 1):
+        assert engine.encode(TEXT, limit) == whole[:limit]
 
 
 def test_chat_format(engine, source):
