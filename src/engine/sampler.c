@@ -1,4 +1,5 @@
 #include "lpsp.h"
+#include "kernels.h"
 
 #include <math.h>
 
@@ -15,7 +16,7 @@ static float random01(uint32_t *s)
     return (float)(*s >> 8) / 16777216.0f;
 }
 
-int lpsp_sample(lpsp_sampler *s, float *logits, int n)
+int lpsp_sample(lpsp_sampler *s, const float *logits, int n)
 {
     int best = 0;
     for (int i = 1; i < n; i++)
@@ -63,4 +64,27 @@ int lpsp_sample(lpsp_sampler *s, float *logits, int n)
             return id[i];
     }
     return id[count - 1];
+}
+
+void lpsp_top(const float *logits, int n, float temperature, int k, int *ids,
+              float *probs, float *work)
+{
+    /* Greedy is the limit of a very low temperature. */
+    float inv = 1.0f / (temperature > 0.02f ? temperature : 0.02f);
+    for (int i = 0; i < n; i++)
+        work[i] = logits[i] * inv;
+    lpsp_softmax(work, n);
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        float v = work[i];
+        if (count == k && v <= probs[k - 1])
+            continue;
+        int j = count < k ? count++ : k - 1;
+        for (; j > 0 && probs[j - 1] < v; j--) {
+            probs[j] = probs[j - 1];
+            ids[j] = ids[j - 1];
+        }
+        probs[j] = v;
+        ids[j] = i;
+    }
 }

@@ -18,10 +18,10 @@ $(B)/liblpsp.so: $(ENGINE) $(HEADERS)
 	@mkdir -p $(B)
 	$(CC) $(WARN) $(CFLAGS) -fPIC -shared -Isrc/engine -o $@ $(ENGINE) -lm
 
-models/stories260K.lpsp: tools/convert.py tools/fetch_model.sh
-	tools/fetch_model.sh stories260K
+models/mango30M.lpsp: tools/convert.py tools/fetch_model.sh
+	tools/fetch_model.sh
 
-test: all models/stories260K.lpsp
+test: all models/mango30M.lpsp
 	python3 -m pytest -q tests
 
 # Needs the pspdev toolchain on the PATH.
