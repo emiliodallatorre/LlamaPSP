@@ -96,6 +96,14 @@ void page_build(page *p, const lpsp_tokenizer *t, const int *ids,
     wrap(p, width);
 }
 
+int page_letter(const page *p, int from, int to)
+{
+    for (int c = to - 1; c >= from; c--)
+        if (p->owner[c] >= 0 && p->code[c] != ' ' && p->code[c] != '\n')
+            return p->owner[c];
+    return -1;
+}
+
 void page_label(const lpsp_tokenizer *t, int id, char *out, int max,
                 char space, char newline)
 {

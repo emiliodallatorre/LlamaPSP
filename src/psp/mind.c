@@ -147,6 +147,10 @@ static void read_on(int keep)
 
 static void append(int id, int kind)
 {
+    s->sure[s->count] = 0.0f;
+    for (int i = 0; i < MIND_TOP; i++)
+        if (s->top[i].id == id)
+            s->sure[s->count] = s->top[i].p;
     s->ids[s->count] = id;
     s->kinds[s->count] = (unsigned char)kind;
     s->count++; /* last, so the screen never sees half a token */

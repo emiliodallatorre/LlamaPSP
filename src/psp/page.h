@@ -21,6 +21,10 @@ typedef struct {
 void page_build(page *p, const lpsp_tokenizer *t, const int *ids,
                 const unsigned char *kinds, int count, int width);
 
+/* The token of the last letter from position from up to to, or -1 if there are
+ * only spaces and the app's own marks. */
+int page_letter(const page *p, int from, int to);
+
 /* Reads one character of UTF-8 as Latin-1, or a lookalike. Returns its length,
  * or 0 if the text ends in the middle of it. */
 int page_char(const char *s, int n, unsigned char *code);
