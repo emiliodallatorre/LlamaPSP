@@ -18,10 +18,10 @@ You need a PSP with 64 MB of RAM (a 2000, 3000, Go or Street) running custom
 firmware.
 
 1. Download `LlamaPSP.zip` from the
-   [latest release](https://github.com/emiliodallatorre/LlamaPSP/releases/latest).
+   [latest release](https://github.com/emiliodallatorre/LlamaPSP/releases/latest)
 2. Copy the `LlamaPSP` folder inside it to `/PSP/GAME/` on the Memory Stick,
-   replacing any older version.
-3. Start LlamaPSP from the Game menu, and pick a question or type your own.
+   replacing any older version
+3. Start LlamaPSP from the Game menu, and pick a question or type your own
 
 The text glows where the model is looking. L and R change the view:
 
@@ -58,17 +58,46 @@ don't believe it.
 
 - **Model:** [Veyra2 Mango 30M](https://huggingface.co/veyra-ai/Veyra2-Mango-30M-Instruct),
   a chat model with the Llama architecture and 16 layers. A conversation can be up
-  to 768 tokens long.
+  to 768 tokens long
 - **Weights:** 8-bit integers with one scale per matrix row, which takes the
-  model from 123 MB to 31 MB.
-- **Speed:** nearly all the work is multiplying matrices. The PSP's vector unit
-  (VFPU) multiplies a 4x4 matrix by a vector in a single instruction, so the
-  weights are stored as 4x4 blocks in the order it wants to read them.
+  model from 123 MB to 31 MB
 - **Layer by layer:** the model's last step, which turns its state into word
   scores, is applied to the state after every layer. This is known as a
-  [logit lens](https://www.lesswrong.com/posts/AcKRB8wDpdaN6v6ru/interpreting-gpt-the-logit-lens).
+  [logit lens](https://www.lesswrong.com/posts/AcKRB8wDpdaN6v6ru/interpreting-gpt-the-logit-lens)
 - **Attention:** averaged over all heads and layers, leaving out the invisible
-  tokens of the chat format.
+  tokens of the chat format
+
+## Making a PSP do it
+
+The PSP came out in 2004 and has nothing made for neural networks. What it does
+have is a vector unit meant for 3D games, and that is what runs the model:
+
+| Part of the PSP | What it is | What LlamaPSP does with it |
+|---|---|---|
+| CPU | A MIPS core at up to 333 MHz | Runs everything else: the tokenizer, the logic and the interface |
+| VFPU | A vector unit inside the CPU, with 128 registers that work as eight 4x4 matrices | **Runs the model:** the matrix products, the attention and the activation functions |
+| Graphics chip | Draws triangles and textures, and has 2 MB of video memory | Draws the text and the glow, so the CPU doesn't have to |
+| Media Engine | A second MIPS core for video and sound, without a VFPU | Nothing yet |
+| Memory | 64 MB on the later models, part of it kept by the system | Holds the 31 MB model and 13 MB for the conversation |
+
+For every token, the model multiplies its state by about 30 million weights. Three
+things make that bearable:
+
+- **One instruction, 16 weights:** the VFPU multiplies a 4x4 matrix by a vector
+  with a single instruction. The weights are stored as 4x4 blocks in exactly the
+  order it reads them, 64 at a time, which is also one line of the CPU's cache
+- **Small weights:** the VFPU calculates with 32-bit numbers, but reading those from
+  memory would take four times as long and they wouldn't fit. They are stored as
+  8 bits, and the VFPU itself expands them just before use
+- **Full speed:** the app asks for 333 MHz
+
+So it does run on the CPU chip, but not as ordinary CPU code. The graphics chip
+can't help with the model, since it can only draw. The result is about 4 tokens
+per second on a real PSP, or some 120 million weights per second.
+
+The code is in [kernels_vfpu.c](src/psp/kernels_vfpu.c), with the plain C version
+in [kernels.c](src/engine/kernels.c). SELECT in the app's menu times one against the
+other on your own console.
 
 ## Building
 
