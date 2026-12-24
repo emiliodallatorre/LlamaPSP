@@ -4,13 +4,15 @@ Watch a language model think, on a Sony PSP. Ask it something, and see the words
 it considers, what it pays attention to and how its answer takes shape layer by
 layer. Then stop it, and put other words in its mouth.
 
-It runs entirely on the console: 30 million parameters, a 333 MHz MIPS processor
-and no network.
+It runs entirely on the console, with no network: a Llama model with 30 million
+parameters, on a 333 MHz handheld that first came out in 2004. The PSP's vector
+unit, made for 3D games, does the heavy lifting at about 4 tokens per second.
 
 ![A conversation in LlamaPSP](docs/screenshot.png)
 
 Nothing on screen is made up: every number and highlight comes from inside the
-model.
+model. How it works: [the model](#the-model) and
+[the VFPU](#the-vfpu-a-2004-vector-unit-doing-2020s-work).
 
 ## Playing with it
 
@@ -24,7 +26,9 @@ firmware.
 3. Start LlamaPSP from the Game menu, and pick a question or type your own
 
 Its answer is typed out with a chirp for every letter: the surer the model is of a
-word, the higher the pitch. The text glows where the model is looking. L and R change the view:
+word, the higher the pitch. The text glows where the model is looking.
+
+L and R change the view:
 
 | View | What it shows |
 |---|---|
@@ -55,50 +59,101 @@ in the layer by layer view don't count.
 The model is tiny, and wrong about most things. That is part of the fun, but
 don't believe it.
 
-## How it works
+## The model
 
-- **Model:** [Veyra2 Mango 30M](https://huggingface.co/veyra-ai/Veyra2-Mango-30M-Instruct),
-  a chat model with the Llama architecture and 16 layers. A conversation can be up
-  to 768 tokens long
-- **Weights:** 8-bit integers with one scale per matrix row, which takes the
-  model from 123 MB to 31 MB
-- **Layer by layer:** the model's last step, which turns its state into word
-  scores, is applied to the state after every layer. This is known as a
-  [logit lens](https://www.lesswrong.com/posts/AcKRB8wDpdaN6v6ru/interpreting-gpt-the-logit-lens)
-- **Attention:** averaged over all heads and layers, leaving out the invisible
-  tokens of the chat format
+LlamaPSP runs
+[Veyra2 Mango 30M Instruct](https://huggingface.co/veyra-ai/Veyra2-Mango-30M-Instruct),
+made by Veyra AI. It is a real chat model, trained on 30 billion tokens and then
+tuned to follow instructions, and it has the same architecture as Meta's Llama
+models. It is just very, very small:
 
-## Making a PSP do it
+| | |
+|---|---|
+| Parameters | 30.7 million |
+| Layers | 16 |
+| Width | 384 numbers per token, 1152 inside the feed-forward blocks |
+| Attention | 6 heads that share 2 sets of keys and values |
+| Vocabulary | 8192 tokens |
+| Memory of a conversation | 768 tokens in LlamaPSP |
+
+All the pieces of a modern language model are there: rotary position embeddings,
+grouped-query attention, SwiGLU feed-forward blocks, RMSNorm and a key-value cache.
+The engine that runs them is written from scratch in C99, without any machine
+learning library. It has its own tokenizer, sampler and model format.
+
+**Fitting it in 64 MB.** At full precision the weights take 123 MB, twice the
+memory of the whole console. LlamaPSP stores them as 8-bit integers, with one scale
+for each row of a matrix, which brings them down to 31 MB. The key-value cache takes
+another 13 MB. It would be 38 MB if every attention head had its own keys and
+values, and then the model wouldn't fit.
+
+**Looking inside it.** The views aren't animations, but the model's own numbers:
+
+- **Layer by layer** is a
+  [logit lens](https://www.lesswrong.com/posts/AcKRB8wDpdaN6v6ru/interpreting-gpt-the-logit-lens):
+  the model's last step, which turns its state into word scores, is applied to the
+  state after every layer
+- **Looking at** is the attention, averaged over all heads and layers, leaving out
+  the invisible tokens of the chat format
+- **Signal** is the activations inside the feed-forward blocks
+
+## The VFPU: a 2004 vector unit doing 2020s work
 
 The PSP came out in 2004 and has nothing made for neural networks. What it does
-have is a vector unit meant for 3D games, and that is what runs the model:
+have is the VFPU, a vector unit inside the CPU that was meant for 3D games. Games
+use it to multiply 4x4 matrices by vectors, to move and turn their 3D models. A
+language model also spends nearly all its time multiplying matrices by vectors. The
+matrices are just bigger, so LlamaPSP cuts them into 4x4 blocks.
 
 | Part of the PSP | What it is | What LlamaPSP does with it |
 |---|---|---|
 | CPU | A MIPS core at up to 333 MHz | Runs everything else: the tokenizer, the logic and the interface |
-| VFPU | A vector unit inside the CPU, with 128 registers that work as eight 4x4 matrices | **Runs the model:** the matrix products, the attention and the activation functions |
+| **VFPU** | A vector unit inside the CPU, with 128 registers that work as eight 4x4 matrices | **Runs the model:** the matrix products, the attention and the activation functions |
 | Graphics chip | Draws triangles and textures, and has 2 MB of video memory | Draws the text and the glow, so the CPU doesn't have to |
 | Media Engine | A second MIPS core for video and sound, without a VFPU | Nothing yet |
-| Memory | 64 MB on the later models, part of it kept by the system | Holds the 31 MB model and 13 MB for the conversation |
+| Memory | 64 MB on the later models, part of it kept by the system | Holds the model and the conversation |
 
-For every token, the model multiplies its state by about 30 million weights. Three
-things make that bearable:
+Every token takes 30.7 million multiplications and additions: 69% in the
+feed-forward blocks, 21% in the attention's matrices and 10% in choosing the next
+word. In essence, this is how 16 of them
+are done, in hand-written VFPU assembly:
 
-- **One instruction, 16 weights:** the VFPU multiplies a 4x4 matrix by a vector
-  with a single instruction. The weights are stored as 4x4 blocks in exactly the
-  order it reads them, 64 at a time, which is also one line of the CPU's cache
-- **Small weights:** the VFPU calculates with 32-bit numbers, but reading those from
-  memory would take four times as long and they wouldn't fit. They are stored as
-  8 bits, and the VFPU itself expands them just before use
-- **Full speed:** the app asks for 333 MHz
+```asm
+lv.q    C600, 0(w)          # load 16 weights of 8 bits
+vc2i.s  C000, S600          # spread the first 4 out to 32-bit integers...
+vi2f.q  C000, C000, 24      # ...and turn them into floats
+                            # (the same again for the other 12)
+vtfm4.q C500, E000, C400    # multiply the 4x4 block by 4 inputs
+vadd.q  C700, C700, C500    # add to the 4 outputs
+```
 
-So it does run on the CPU chip, but not as ordinary CPU code. The graphics chip
-can't help with the model, since it can only draw. The result is about 4 tokens
-per second on a real PSP, or some 120 million weights per second.
+- **One instruction, 28 operations:** `vtfm4.q` does 16 multiplications and 12
+  additions, and the next one can start 4 cycles later. At 333 MHz that is a peak
+  of 2.3 billion operations per second, on a handheld console
+- **Weights in reading order:** they are stored as 4x4 blocks, in exactly the order
+  the VFPU wants them. Each block is loaded sideways, and the VFPU can read its
+  registers by row or by column, so turning it costs nothing
+- **Unpacking on the VFPU:** weights stay at 8 bits in memory, and only become
+  floats inside the registers, just before they are used
+- **Little waiting:** instructions take 3 to 10 cycles to give a result, so the loop
+  works on four blocks at once and fills the gaps with useful work. That makes 64
+  weights per round, which is also exactly one line of the CPU's cache
+- **Exponentials in hardware:** softmax and SiLU need a lot of them, and the VFPU
+  has an instruction that calculates four powers of 2 at a time
 
-The code is in [kernels_vfpu.c](src/psp/kernels_vfpu.c), with the plain C version
-in [kernels.c](src/engine/kernels.c). SELECT in the app's menu times one against the
-other on your own console.
+The result is **about 4 tokens per second on a real PSP**, or some 120 million
+weights per second.
+
+Going by the instruction timings in the
+[VFPU documentation](https://pspdev.github.io/vfpu-docs/), 64 weights should take
+about 70 cycles, close to the 64 that these instructions need at the very least. In
+practice, a whole token works out at about 170 cycles for every 64 weights. Most of
+the difference is probably spent waiting for memory, since all 31 MB have to be
+read again for every token.
+
+The code is in [kernels_vfpu.c](src/psp/kernels_vfpu.c), and the same thing in plain
+C is in [kernels.c](src/engine/kernels.c). SELECT in the app's menu times one against
+the other on your own console.
 
 ## Building
 
