@@ -171,11 +171,12 @@ static int alloc_state(lpsp_model *m)
     m->v_cache = p;
 
     for (size_t i = 0; i < half; i++) {
-        double freq = pow(10000.0, -(double)i / (double)half);
+        /* Single precision throughout: the PSP emulates doubles in software. */
+        float freq = powf(10000.0f, -(float)i / (float)half);
         for (size_t pos = 0; pos < seq; pos++) {
-            double a = (double)pos * freq;
-            m->rope[(pos * half + i) * 2] = (float)cos(a);
-            m->rope[(pos * half + i) * 2 + 1] = (float)sin(a);
+            float a = (float)pos * freq;
+            m->rope[(pos * half + i) * 2] = cosf(a);
+            m->rope[(pos * half + i) * 2 + 1] = sinf(a);
         }
     }
     return LPSP_OK;
@@ -237,21 +238,6 @@ static void rmsnorm(float *out, const float *x, const float *weight, int n)
     float s = 1.0f / sqrtf(ss / (float)n + 1e-5f);
     for (int i = 0; i < n; i++)
         out[i] = weight[i] * x[i] * s;
-}
-
-static void softmax(float *x, int n)
-{
-    float max = x[0], sum = 0.0f;
-    for (int i = 1; i < n; i++)
-        if (x[i] > max)
-            max = x[i];
-    for (int i = 0; i < n; i++) {
-        x[i] = expf(x[i] - max);
-        sum += x[i];
-    }
-    float inv = 1.0f / sum;
-    for (int i = 0; i < n; i++)
-        x[i] *= inv;
 }
 
 static void matvec(float *out, const lpsp_qmat *w, const float *x)
@@ -319,7 +305,7 @@ static void attention(lpsp_model *m, int l, int pos)
         int off = h / rep * stride;
         for (int t = 0; t <= pos; t++)
             m->att[t] = lpsp_dot(q, keys + t * kv_stride + off, stride) * norm;
-        softmax(m->att, pos + 1);
+        lpsp_softmax(m->att, pos + 1);
         memset(out, 0, (size_t)stride * sizeof *out);
         for (int t = 0; t <= pos; t++)
             lpsp_axpy(out, m->att[t], values + t * kv_stride + off, stride);
@@ -336,8 +322,7 @@ static void feed_forward(lpsp_model *m, int l)
     const lpsp_layer *y = &m->layers[l];
     matvec(m->h1, &y->w1, m->xb);
     matvec(m->h2, &y->w3, m->xb);
-    for (int i = 0; i < m->cfg.hidden_dim; i++)
-        m->h1[i] *= m->h2[i] / (1.0f + expf(-m->h1[i]));
+    lpsp_silu_mul(m->h1, m->h2, y->w1.rows);
     matvec(m->xb, &y->w2, m->h1);
 }
 

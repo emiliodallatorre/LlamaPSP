@@ -56,7 +56,7 @@ int main(int argc, char **argv)
         fflush(stdout);
         token = next;
     }
-    fprintf(stderr, "\n%.1f tokens/s\n", pos / (now() - start));
+    fprintf(stderr, "\n%.1f tokens/s\n", (double)pos / (now() - start));
     free(buf);
     free(prompt_ids);
     lpsp_free(&m);

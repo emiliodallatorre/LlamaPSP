@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  PSPDEV_VERSION: v20261203
+  PPSSPP_VERSION: v2.0.2
+
 jobs:
   engine:
     name: Engine tests
@@ -19,3 +23,37 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy pytest
       - run: make test
+
+  psp:
+    name: PSP build and emulator test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy
+      - name: Install the PSP toolchain
+        run: |
+          curl -fL --retry 4 "https://github.com/pspdev/pspdev/releases/download/$PSPDEV_VERSION/pspdev-ubuntu-latest-x86_64.tar.gz" |
+            tar xz -C "$HOME"
+          echo "PSPDEV=$HOME/pspdev" >> "$GITHUB_ENV"
+          echo "$HOME/pspdev/bin" >> "$GITHUB_PATH"
+      - run: make psp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LlamaPSP
+          path: build/psp/LlamaPSP
+      - name: Find a cached emulator
+        id: emulator
+        uses: actions/cache@v4
+        with:
+          path: ~/ppsspp-headless
+          key: ppsspp-headless-${{ runner.os }}-${{ env.PPSSPP_VERSION }}
+      - name: Build the emulator
+        if: steps.emulator.outputs.cache-hit != 'true'
+        run: tools/build_ppsspp.sh "$PPSSPP_VERSION" "$HOME/ppsspp-headless"
+      - name: Install the emulator's runtime libraries
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libopengl0 libglx0
+      - run: make all models/stories260K.lpsp
+      - run: tools/selftest.sh "$HOME/ppsspp-headless/PPSSPPHeadless"

@@ -22,9 +22,17 @@ float lpsp_dot(const float *a, const float *b, int n);
 /* y[i] += a * x[i]; same requirements as lpsp_dot. */
 void lpsp_axpy(float *y, float a, const float *x, int n);
 
+/* Softmax in place. x is 16-byte aligned, with room for n rounded up to 4. */
+void lpsp_softmax(float *x, int n);
+
+/* a[i] = silu(a[i]) * b[i]; n is a multiple of 4, pointers are aligned. */
+void lpsp_silu_mul(float *a, const float *b, int n);
+
 void lpsp_matvec_q8_ref(float *out, const int8_t *w, const float *scale,
                         const float *x, int rows, int cols);
 float lpsp_dot_ref(const float *a, const float *b, int n);
 void lpsp_axpy_ref(float *y, float a, const float *x, int n);
+void lpsp_softmax_ref(float *x, int n);
+void lpsp_silu_mul_ref(float *a, const float *b, int n);
 
 #endif

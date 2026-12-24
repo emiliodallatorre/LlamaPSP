@@ -17,12 +17,14 @@ Target hardware: a late PSP (64 MB RAM) with custom firmware.
 
 - New behaviour comes with tests, and GitHub Actions must run them.
 - `make test` builds the engine for the host and runs the test suite.
+- `make psp` builds the console version; `tools/selftest.sh` tests it in PPSSPP.
 - Model weights are never committed; `tools/fetch_model.sh` downloads them.
 
 ## Layout
 
 - `src/engine/`: portable C99 engine, no PSP dependencies. Every hot loop goes
   through `kernels.h`, so a platform can replace it.
+- `src/psp/`: the PSP app, VFPU kernels and the self-test CI runs in PPSSPP.
 - `src/host/`: command-line runner for development machines.
 - `tools/`: model download and conversion to the `.lpsp` format.
 - `tests/`: pytest suite that drives the engine through a shared library.
