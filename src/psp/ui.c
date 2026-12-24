@@ -85,6 +85,7 @@ static void quad(float x, float y, float w, float h, unsigned top, unsigned bott
         v[i].y = (short)(i < 2 ? y : y + h);
         v[i].z = 0;
     }
+    sceGuDisable(GU_DEPTH_TEST); /* intraFont turns it on after drawing text */
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDrawArray(GU_TRIANGLE_STRIP,
                    GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, NULL, v);

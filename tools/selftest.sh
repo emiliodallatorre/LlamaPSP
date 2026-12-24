@@ -7,10 +7,10 @@ ppsspp=$1
 dir=build/selftest
 rm -rf "$dir"
 mkdir -p "$dir"
-cp build/psp/selftest "$dir/selftest.elf"
+cp build/psp/LlamaPSP-selftest/EBOOT.PBP "$dir/"
 cp models/stories260K.lpsp "$dir/model.lpsp"
 
-"$ppsspp" --graphics=null --timeout=120 "$dir/selftest.elf" | tee "$dir/output.txt"
+"$ppsspp" --graphics=null --timeout=120 "$dir/EBOOT.PBP" | tee "$dir/output.txt"
 grep -q '^SELFTEST OK' "$dir/output.txt"
 
 build/host/llamapsp models/stories260K.lpsp -t 0 -n 60 >"$dir/host.txt" 2>/dev/null

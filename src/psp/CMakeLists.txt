@@ -18,3 +18,5 @@ target_link_libraries(app engine intrafont pspgum pspgu pspge pspdisplay
 create_pbp_file(TARGET app TITLE "LlamaPSP" MEMSIZE 1 BUILD_PRX
                 ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/icon.png
                 OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/LlamaPSP)
+create_pbp_file(TARGET selftest TITLE "LlamaPSP selftest" MEMSIZE 1 BUILD_PRX
+                OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/LlamaPSP-selftest)
