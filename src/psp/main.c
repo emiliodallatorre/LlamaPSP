@@ -3,7 +3,7 @@
 #include "lpsp.h"
 #include "mind.h"
 #include "page.h"
-#include "rain.h"
+#include "signal.h"
 #include "sys.h"
 
 #include <pspctrl.h>
@@ -29,8 +29,6 @@ PSP_HEAP_THRESHOLD_SIZE_KB(4096);
 #define PANEL_X 314
 #define PANEL_W 160
 #define PANEL_COLS (PANEL_W / 6)
-
-#define SIGNAL_ROW 15 /* the full-screen view leaves room for a line of text */
 
 #define SPACE_DOT ((char)0xb7)
 
@@ -60,15 +58,9 @@ static float tick(void)
 
 static int blink(void) { return sceKernelGetSystemTimeLow() / 400000 % 2; }
 
-static void shade(int x, int y, int w, int h, float alpha)
-{
-    gfx_rect(x, y, w, h, gfx_alpha(BLACK, alpha));
-}
-
 /* Text with button symbols, which are stored as the characters 1 to 7. */
 static void hints(const char *text)
 {
-    shade(0, 254, SCREEN_W, 18, 0.7f);
     gfx_rect(0, 254, SCREEN_W, 1, DARK);
     int x = TEXT_X;
     for (; *text; text++, x += 6)
@@ -87,13 +79,8 @@ static void loading(size_t done, size_t total, void *user)
     if (done < total && now - drawn < 60000)
         return; /* drawing keeps the Memory Stick waiting */
     drawn = now;
-    if (done > 65536) /* the rain is the model streaming in */
-        rain_bytes((const signed char *)model.blob + done - 65536, 65536);
-    rain_fall(tick(), 1.0f);
 
     gfx_begin();
-    rain_draw(0.8f, SCREEN_H / RAIN_ROWS);
-    shade(100, 92, 280, 88, 0.85f);
     gfx_center(TEXT, 104, WHITE, "L L A M A P S P");
     snprintf(line, sizeof line, "loading a mind  %4.1f / %4.1f MB",
              (double)((float)done / 1e6f), (double)((float)total / 1e6f));
@@ -111,10 +98,7 @@ static void message(const char *title, const char *text)
         pad_poll();
         if (pad_pressed(PSP_CTRL_CROSS | PSP_CTRL_CIRCLE))
             return;
-        rain_fall(tick(), 0.5f);
         gfx_begin();
-        rain_draw(0.3f, SCREEN_H / RAIN_ROWS);
-        shade(60, 40, 360, 192, 0.85f);
         gfx_text(TEXT, 76, 52, WHITE, title);
         int x = 76, y = 80;
         for (const char *p = text; *p; p++, x += 6) {
@@ -156,10 +140,7 @@ static int menu(int choice)
             message("DIAGNOSTICS", report);
         }
 
-        rain_fall(dt, 1.0f);
         gfx_begin();
-        rain_draw(0.9f, SCREEN_H / RAIN_ROWS);
-        shade(20, 18, 300, 212, 0.8f);
         char typed[sizeof greeting] = "";
         int n = (int)(age * 14.0f);
         n = n < (int)sizeof greeting - 1 ? n : (int)sizeof greeting - 1;
@@ -259,7 +240,6 @@ static void panel(view v, int cursor)
 {
     static const char *const titles[] = {"NEXT WORD", "LAYER BY LAYER", "LOOKING AT"};
     char line[32];
-    shade(PANEL_X - 8, 18, SCREEN_W - PANEL_X + 8, 236, 0.72f);
     gfx_rect(PANEL_X - 8, 18, 1, 236, DARK);
     gfx_text(SMALL, PANEL_X, 23, DIM, titles[v]);
     snprintf(line, sizeof line, "L %d/%d R", v + 1, N_VIEWS);
@@ -294,15 +274,8 @@ static void transcript(const page *p, int first, int lines, int y, int newest,
             int kind = t < 0 ? USER : mind_now.kinds[t];
             unsigned base = kind == FORCED ? AMBER : kind == USER ? RGB(120, 190, 140) : GREEN;
             unsigned color = gfx_mix(gfx_mix(BLACK, base, 0.65f), WHITE, f * f);
-            if (t == newest && age < 0.25f) {
-                /* A new word comes out of the rain. */
+            if (t == newest && age < 0.25f)
                 color = WHITE;
-                if (age < 0.1f && code != ' ') {
-                    gfx_kana(x, y, (code * 7 + c) % KANA, color);
-                    x += 8;
-                    continue;
-                }
-            }
             gfx_char(TEXT, x, y, code, color);
             x += 8;
         }
@@ -411,27 +384,21 @@ static void talk(const char *question)
         }
         scroll = scroll < 0 ? 0 : scroll > most ? most : scroll;
 
-        if (v == SIGNAL)
-            rain_signal(dt);
-        else
-            rain_fall(dt, waiting ? 0.25f : 1.0f);
-
+        signal_update(dt);
         gfx_begin();
         if (v == SIGNAL) {
-            rain_draw(1.0f, SIGNAL_ROW);
-            gfx_rect(0, SIGNAL_ROW * RAIN_ROWS, SCREEN_W, 1, DARK);
-            transcript(&p, most - scroll, 1, SIGNAL_ROW * RAIN_ROWS + 9, count - 1, age);
+            signal_draw();
+            gfx_rect(0, SIGNAL_ROW_H * SIGNAL_ROWS, SCREEN_W, 1, DARK);
+            transcript(&p, most - scroll, 1, SIGNAL_ROW_H * SIGNAL_ROWS + 9, count - 1, age);
             gfx_end();
             if (!waiting)
                 sceDisplayWaitVblankStart();
             continue;
         }
-        rain_draw(0.32f, SCREEN_H / RAIN_ROWS);
         transcript(&p, most - scroll, lines, TEXT_Y, count - 1, age);
         panel(v, idle ? (cursor < 0 ? mind_now.pick : cursor) : -1);
 
         char line[64];
-        shade(0, 0, SCREEN_W, 18, 0.7f);
         gfx_rect(0, 17, SCREEN_W, 1, DARK);
         int x = gfx_text(SMALL, TEXT_X, 3, DIM, "LLAMAPSP // ");
         gfx_text(SMALL, x, 3, idle ? WHITE : GREEN, status(idle));

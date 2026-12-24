@@ -12,7 +12,7 @@ target_link_libraries(engine PUBLIC m)
 add_executable(selftest selftest.c)
 target_link_libraries(selftest engine)
 
-add_executable(app main.c mind.c page.c rain.c gfx.c sys.c)
+add_executable(app main.c mind.c page.c signal.c gfx.c sys.c)
 set(APP_VERSION dev CACHE STRING "Version shown in the app")
 target_compile_definitions(app PRIVATE APP_VERSION="${APP_VERSION}")
 target_compile_options(app PRIVATE -O2 -Wall -Wextra -Wdouble-promotion)

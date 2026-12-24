@@ -9,9 +9,8 @@ and no network.
 
 ![A conversation in LlamaPSP](docs/screenshot.png)
 
-Nothing on screen is made up. Even the code rain is the model: 16 rows for its 16
-layers, 48 columns, and each glyph is a group of 24 neurons, as bright as they
-are active.
+Nothing on screen is made up: every number and highlight comes from inside the
+model.
 
 ## Playing with it
 
@@ -31,7 +30,7 @@ The text glows where the model is looking. L and R change the view:
 | Next word | The eight likeliest next words. White is the one it picked. |
 | Layer by layer | The word it would say if it stopped thinking at each layer. The first layers mostly echo the last word. This view makes the model slower. |
 | Looking at | The words it paid the most attention to. |
-| Signal | The whole screen is the neurons, updated as the signal passes from the first layer (top) to the last. |
+| Signal | The neurons, updated as the signal passes from the first layer (top row) to the last. Each glyph is a group of 24, as bright as they are active. |
 
 | Button | While it talks | While it is paused |
 |---|---|---|

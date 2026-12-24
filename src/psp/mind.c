@@ -229,7 +229,6 @@ int mind_init(lpsp_model *m)
     if (wake < 0 || th < 0 || sceKernelStartThread(th, 0, NULL) < 0)
         return LPSP_ERR_MEMORY;
     s->state = WAITING;
-    lpsp_forward(m, LPSP_START, 0, 0); /* a first thought, for the menu's rain */
     mind_reset();
     return LPSP_OK;
 }
